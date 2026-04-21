@@ -1,0 +1,10 @@
+{
+  "name": "openclaw-skill-spond",
+  "version": "1.0.0",
+  "description": "OpenClaw skill for interacting with Spond",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "spond-api": "^1.0.3"
+  }
+}
