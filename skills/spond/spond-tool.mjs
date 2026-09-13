@@ -2,9 +2,27 @@
 
 import { Spond } from "spond-api";
 import { parseArgs } from "node:util";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-const username = process.env.SPOND_USERNAME;
-const password = process.env.SPOND_PASSWORD;
+function credentialsFromOpenClawConfig() {
+  const configPath =
+    process.env.OPENCLAW_CONFIG_PATH ||
+    join(homedir(), ".openclaw", "openclaw.json");
+
+  try {
+    if (!existsSync(configPath)) return {};
+    return JSON.parse(readFileSync(configPath, "utf8"))?.skills?.entries?.spond
+      ?.env || {};
+  } catch {
+    return {};
+  }
+}
+
+const configured = credentialsFromOpenClawConfig();
+const username = process.env.SPOND_USERNAME || configured.SPOND_USERNAME;
+const password = process.env.SPOND_PASSWORD || configured.SPOND_PASSWORD;
 
 if (!username || !password) {
   console.error(
@@ -19,7 +37,7 @@ const command = process.argv[2];
 
 if (!command) {
   console.error(
-    "Usage: spond-tool.mjs <command> [options]\n\nCommands:\n  groups            List all groups\n  group             Get a specific group (--uid)\n  events            List events (--group, --max, --min-start, --max-start, --include-scheduled)\n  event             Get a specific event (--uid)\n  update-event      Update an event (--uid, --updates)\n  person            Get a person (--user)\n  messages          List messages\n  send-message      Send a message (--text, --user, --group, --chat-id)\n  change-response   Change event response (--uid, --user, --payload)"
+    "Usage: spond-tool.mjs <command> [options]\n\nCommands:\n  groups            List all groups\n  group             Get a specific group (--uid)\n  events            List events (--group, --max, --min-start, --max-start, --include-scheduled)\n  event             Get a specific event (--uid)\n  update-event      Update an event (--uid, --updates)\n  person            Get a person (--user)\n  messages          List messages\n  posts             List wall posts (--type, --max)\n  send-message      Send a message (--text, --user, --group, --chat-id)\n  change-response   Change event response (--uid, --user, --payload)"
   );
   process.exit(1);
 }
@@ -37,6 +55,14 @@ function parseOptions(argDefs) {
 
 function output(data) {
   console.log(JSON.stringify(data, null, 2));
+}
+
+function parseDate(value, flag) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Error: ${flag} must be a valid ISO 8601 date`);
+  }
+  return date;
 }
 
 try {
@@ -74,11 +100,18 @@ try {
       const params = {};
       if (opts.group) params.groupId = opts.group;
       if (opts.subgroup) params.subgroupId = opts.subgroup;
-      if (opts.max) params.maxEvents = parseInt(opts.max, 10);
-      if (opts["min-start"]) params.minStart = opts["min-start"];
-      if (opts["max-start"]) params.maxStart = opts["max-start"];
-      if (opts["min-end"]) params.minEnd = opts["min-end"];
-      if (opts["max-end"]) params.maxEnd = opts["max-end"];
+      if (opts.max) {
+        params.maxEvents = parseInt(opts.max, 10);
+        if (!Number.isInteger(params.maxEvents) || params.maxEvents < 1) {
+          throw new Error("Error: --max must be a positive integer");
+        }
+      }
+      // spond-api calls .toISOString() on these values, so CLI strings must
+      // be converted before being passed to the library.
+      if (opts["min-start"]) params.minStart = parseDate(opts["min-start"], "--min-start");
+      if (opts["max-start"]) params.maxStart = parseDate(opts["max-start"], "--max-start");
+      if (opts["min-end"]) params.minEnd = parseDate(opts["min-end"], "--min-end");
+      if (opts["max-end"]) params.maxEnd = parseDate(opts["max-end"], "--max-end");
       if (opts["include-scheduled"]) params.includeScheduled = true;
       const events = await spond.getEvents(params);
       output(events);
@@ -132,6 +165,30 @@ try {
     case "messages": {
       const messages = await spond.getMessages();
       output(messages);
+      break;
+    }
+
+    case "posts": {
+      const opts = parseOptions({
+        type: { type: "string" },
+        max: { type: "string" },
+        "include-comments": { type: "boolean" },
+        "include-read-status": { type: "boolean" },
+        "include-seen-count": { type: "boolean" },
+      });
+      const params = {};
+      if (opts.type) params.type = opts.type;
+      if (opts.max) {
+        params.max = parseInt(opts.max, 10);
+        if (!Number.isInteger(params.max) || params.max < 1) {
+          throw new Error("Error: --max must be a positive integer");
+        }
+      }
+      if (opts["include-comments"]) params.includeComments = true;
+      if (opts["include-read-status"]) params.includeReadStatus = true;
+      if (opts["include-seen-count"]) params.includeSeenCount = true;
+      const posts = await spond.getPosts(params);
+      output(posts);
       break;
     }
 
